@@ -1,10 +1,20 @@
-"""Test runner for login_skeleton.py using a fake clock (no real 5-minute wait)."""
+"""Test runner for login_skeleton.py using a fake clock (no real 5-minute wait).
+
+Uses an isolated temporary log file so the application's real
+login_attempts.log is never touched or deleted. Exits with a nonzero status
+when any check fails.
+"""
 import login_skeleton as ls
+import os
+import re
+import sys
+import tempfile
 
 fake_time = [1000.0]
 ls.now = lambda: fake_time[0]
 
 results = []
+
 
 def check(name, actual, expected, note=""):
     ok = actual == expected
@@ -12,12 +22,26 @@ def check(name, actual, expected, note=""):
     status = "PASS" if ok else "FAIL"
     print(f"[{status}] {name}: {actual!r} (expected {expected!r}) {note}")
 
-# Start fresh: reset users and log
-ls.user_database = {}
-import os
-if os.path.exists(ls.LOG_FILE_PATH):
-    os.remove(ls.LOG_FILE_PATH)
 
+# --- Isolated temporary log (Findings 2 & 3) --------------------------------
+
+# Remember the real log path so we can verify it is preserved.
+real_log_path = ls.LOG_FILE_PATH
+real_log_existed_before = os.path.exists(real_log_path)
+real_log_content_before = ""
+if real_log_existed_before:
+    with open(real_log_path, encoding="utf-8") as f:
+        real_log_content_before = f.read()
+
+# Point the module at a temporary log so tests never touch the real one.
+tmp_log = tempfile.NamedTemporaryFile(
+    mode="w", suffix=".log", delete=False, encoding="utf-8"
+)
+tmp_log_path = tmp_log.name
+tmp_log.close()
+ls.LOG_FILE_PATH = tmp_log_path
+
+ls.user_database = {}
 ls.register_user("demo", "Practice-Only-Pass-1")
 
 # Test 1: correct password -> Welcome; counter 0
@@ -76,7 +100,6 @@ check("T8 no plain password", "password" not in u, True)
 with open(ls.LOG_FILE_PATH, encoding="utf-8") as f:
     lines = [ln.strip() for ln in f if ln.strip()]
 check("T9 log has lines", len(lines) > 0, True)
-import re
 ok_log = all(re.match(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2} username=.+ result=(SUCCESS|FAILURE)$", ln)
              for ln in lines)
 check("T9 log line format", ok_log, True)
@@ -97,9 +120,45 @@ check("T10 alice locked", ls.user_database["alice"]["locked_until"] > fake_time[
 r = ls.login("demo", "Practice-Only-Pass-1")
 check("T10 demo still logs in while alice locked", r, "Welcome, demo!")
 
+# --- Finding 2: verify the real audit log is preserved -----------------------
+
+real_log_preserved = True
+if real_log_existed_before:
+    with open(real_log_path, encoding="utf-8") as f:
+        real_log_content_after = f.read()
+    real_log_preserved = real_log_content_after == real_log_content_before
+else:
+    real_log_preserved = not os.path.exists(real_log_path)
+check("T11 real audit log preserved", real_log_preserved, True,
+      f"existed_before={real_log_existed_before}")
+
+# Finding 1: unknown username repeated attempts — never lock, always generic.
+for _ in range(4):
+    r = ls.login("nobody", "wrong")
+check("T12 unknown repeated attempts all generic", r, ls.GENERIC_FAILURE_MESSAGE,
+      "nobody never in DB, so never locked")
+check("T12 unknown never locked",
+      "nobody" not in ls.user_database, True)
+
+# Finding 1: unknown username after simulated lock expiry — still generic.
+fake_time[0] += ls.LOCK_DURATION_SECONDS + 1
+r = ls.login("nobody", "anything")
+check("T13 unknown after lock window still generic", r, ls.GENERIC_FAILURE_MESSAGE,
+      "unknown users have no lock state")
+
+# Clean up the temporary log and restore the real log path.
+os.remove(tmp_log_path)
+ls.LOG_FILE_PATH = real_log_path
+
+# --- Summary -----------------------------------------------------------------
+
 print()
 passed = sum(1 for _, ok, *_ in results if ok)
 print(f"Results: {passed}/{len(results)} passed")
 for name, ok, actual, expected, note in results:
     if not ok:
         print(f"  FAILED {name}: got {actual!r} expected {expected!r} {note}")
+
+# Finding 3: exit nonzero when any check fails.
+failures = sum(1 for _, ok, *_ in results if not ok)
+sys.exit(1 if failures else 0)

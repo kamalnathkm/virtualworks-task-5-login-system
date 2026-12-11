@@ -7,8 +7,8 @@ Passwords are stored only as salted PBKDF2 hashes — never plain text.
 
 | File | Purpose |
 |------|---------|
-| `login_skeleton.py` | The login system: salted PBKDF2 hashing, attempt counter, 5-minute lock, reset after success, and logging. |
-| `run_tests.py` | Automated test runner that exercises all 10 tests using a fake clock (no real 5-minute wait). |
+| `login_skeleton.py` | The login system: salted PBKDF2 hashing, attempt counter, 5-minute lock, reset after success, timing-equalized responses, and logging. |
+| `run_tests.py` | Automated test runner that exercises all tests using a fake clock (no real 5-minute wait). Uses an isolated temporary log and exits nonzero on failure. |
 | `test_plan.md` | The original 10-test plan with expected results. |
 | `logging_notes.md` | What to log and what never to log, with the log line format. |
 | `login_attempts.log` | Example log produced by the test run (append-only, one line per attempt). |
@@ -19,8 +19,9 @@ Passwords are stored only as salted PBKDF2 hashes — never plain text.
 2. **Lock after 3 wrong attempts.** `MAX_ATTEMPTS = 3`. On the third wrong password the account is locked for `LOCK_SECONDS = 5 * 60` (5 minutes) and the message says how long the lock lasts.
 3. **Lock really ends after the set time.** `locked_until = now() + LOCK_SECONDS`; a login during the lock is refused with the seconds remaining. After `locked_until` passes, login works again.
 4. **Same message for unknown usernames and wrong passwords.** `"Wrong username or password."` is returned in both cases, so nobody can learn which usernames exist.
-5. **Reset after success.** A correct login sets `failed = 0` and clears `locked_until`.
-6. **Logging.** Each attempt is appended to `login_attempts.log` in ISO 8601 format:
+5. **Timing-equalized responses.** Every code path (unknown user, locked account, wrong password, correct password) computes exactly one PBKDF2 hash, so attackers cannot distinguish them by response time.
+6. **Reset after success.** A correct login sets `failed = 0` and clears `locked_until`.
+7. **Logging.** Each attempt is appended to `login_attempts.log` in ISO 8601 format:
    ```
    2026-12-07T10:15:32 username=demo result=FAILURE
    ```
@@ -36,11 +37,11 @@ python login_skeleton.py
 python run_tests.py
 ```
 
-`run_tests.py` replaces `now` with a controllable clock and jumps 5 minutes forward instantly, so all 10 tests complete in seconds. It prints one PASS/FAIL line per check.
+`run_tests.py` replaces `now` with a controllable clock and jumps 5 minutes forward instantly, so all tests complete in seconds. It uses an isolated temporary log file (the real `login_attempts.log` is never touched) and exits with a nonzero status when any check fails.
 
 ## Test results
 
-All tests pass. The suite covers the original 10-test plan (17 individual checks):
+All tests pass. The suite covers the original 10-test plan plus additional enumeration and log-preservation checks (21 individual checks):
 
 | # | Test | Result |
 |---|------|--------|
@@ -54,12 +55,15 @@ All tests pass. The suite covers the original 10-test plan (17 individual checks
 | 8 | Users data contains only salt and hash — no password anywhere | PASS |
 | 9 | `login_attempts.log`: one line per attempt (time, username, SUCCESS/FAILURE); no passwords; unknown users logged as `unknown-user` | PASS |
 | 10 | Two users: lock one → the other can still log in | PASS |
+| 11 | Real `login_attempts.log` is preserved after test run (isolated temp log used) | PASS |
+| 12 | Unknown username repeated attempts → always generic message, never locked | PASS |
+| 13 | Unknown username after lock window → still generic message, no lock state | PASS |
 
-**Overall: 17/17 checks passed.**
+**Overall: 21/21 checks passed.**
 
 The log produced during the run shows the three failures, the lock, and the later success exactly as required by `logging_notes.md`.
 
 ## Notes
 
 - Never type a real password you use anywhere into a practice program. `demo` / `Practice-Only-Pass-1` are made-up practice credentials only.
-- An unknown username returns faster than a wrong password because no hash is computed. (See `test_plan.md` for the optional constant-time hardening note.)
+- Every code path (unknown user, locked account, wrong password, correct password) computes exactly one PBKDF2 hash, so response times are equalized and attackers cannot distinguish existing from unknown usernames by timing.

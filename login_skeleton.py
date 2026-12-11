@@ -139,7 +139,14 @@ def handle_unknown_user(username):
 
 
 def handle_locked_account(username, account):
-    """The account is locked; refuse and state how long the lock remains."""
+    """The account is locked; refuse and state how long the lock remains.
+
+    Compute a throwaway hash against DUMMY_SALT so this path takes the same
+    amount of time as the unknown-user and wrong-password paths. Without this,
+    a locked known user returns instantly while an unknown user waits for a
+    PBKDF2 hash, letting attackers distinguish existing usernames by timing.
+    """
+    make_password_hash("dummy", DUMMY_SALT)
     record_attempt(username, succeeded=False)
     remaining = seconds_until_lock_expires(account["locked_until"])
     return f"Account locked. Try again in {remaining} seconds."
