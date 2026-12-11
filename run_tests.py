@@ -146,6 +146,45 @@ r = ls.login("nobody", "anything")
 check("T13 unknown after lock window still generic", r, ls.GENERIC_FAILURE_MESSAGE,
       "unknown users have no lock state")
 
+# Finding 1: side-by-side comparison during lockout.
+# Re-lock demo, then probe both known (locked) and unknown during the lock window.
+ls.user_database = {}
+ls.register_user("demo", "Practice-Only-Pass-1")
+for _ in range(3):
+    ls.login("demo", "wrong")   # lock demo
+assert ls.user_database["demo"]["locked_until"] > fake_time[0]
+
+r_known_locked = ls.login("demo", "Practice-Only-Pass-1")
+r_unknown_during_lock = ls.login("nobody", "anything")
+check("T14 known locked returns lock message",
+      r_known_locked.startswith("Account locked"), True,
+      f"known={r_known_locked!r}")
+check("T14 unknown during lock returns generic",
+      r_unknown_during_lock == ls.GENERIC_FAILURE_MESSAGE, True,
+      f"unknown={r_unknown_during_lock!r}")
+# Both paths computed a dummy hash (timing equalized); neither returned a welcome.
+check("T14 neither welcomed during lock",
+      "Welcome" not in r_known_locked and "Welcome" not in r_unknown_during_lock, True)
+
+# Finding 1: side-by-side comparison after lockout expiry.
+fake_time[0] += ls.LOCK_DURATION_SECONDS + 1
+r_known_after = ls.login("demo", "Practice-Only-Pass-1")
+r_unknown_after = ls.login("nobody", "anything")
+check("T15 known after expiry welcomes", r_known_after, "Welcome, demo!",
+      f"known={r_known_after!r}")
+check("T15 unknown after expiry still generic", r_unknown_after, ls.GENERIC_FAILURE_MESSAGE,
+      f"unknown={r_unknown_after!r}")
+assert ls.user_database["demo"]["failed"] == 0
+assert "nobody" not in ls.user_database
+
+# Finding 1: state safety — unknown users never accumulate in user_database.
+for _ in range(10):
+    ls.login("nobody", "wrong")
+check("T16 unknown never added to user_database",
+      "nobody" not in ls.user_database, True)
+check("T16 unknown repeated attempts still generic",
+      ls.login("nobody", "wrong") == ls.GENERIC_FAILURE_MESSAGE, True)
+
 # Clean up the temporary log and restore the real log path.
 os.remove(tmp_log_path)
 ls.LOG_FILE_PATH = real_log_path
