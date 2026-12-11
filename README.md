@@ -41,7 +41,7 @@ python run_tests.py
 
 ## Test results
 
-All tests pass. The suite covers the original 10-test plan plus additional enumeration and log-preservation checks (28 individual checks):
+All tests pass. The suite covers the original 10-test plan plus additional enumeration and log-preservation checks (57 individual checks):
 
 | # | Test | Result |
 |---|------|--------|
@@ -61,8 +61,9 @@ All tests pass. The suite covers the original 10-test plan plus additional enume
 | 14 | Known locked user gets lock message during lockout; unknown gets generic; neither welcomed | PASS |
 | 15 | After lock expiry: known user welcomed; unknown still gets generic | PASS |
 | 16 | Unknown users never added to `user_database`; repeated attempts always generic | PASS |
+| 17+ | Hash call count == 1 for every code path (correct password, wrong password, locked account, unknown user) | PASS |
 
-**Overall: 28/28 checks passed.**
+**Overall: 57/57 checks passed.**
 
 The log produced during the run shows the three failures, the lock, and the later success exactly as required by `logging_notes.md`.
 

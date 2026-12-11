@@ -15,6 +15,27 @@ ls.now = lambda: fake_time[0]
 
 results = []
 
+# --- Hash call counter (timing-equalization verification) --------------------
+
+_original_make_password_hash = ls.make_password_hash
+hash_call_count = [0]
+
+
+def counting_make_password_hash(password, salt=None):
+    hash_call_count[0] += 1
+    return _original_make_password_hash(password, salt)
+
+
+ls.make_password_hash = counting_make_password_hash
+
+
+def reset_hash_counter():
+    hash_call_count[0] = 0
+
+
+def check_hash_count(expected, note=""):
+    check("hash call count == %d" % expected, hash_call_count[0], expected, note)
+
 
 def check(name, actual, expected, note=""):
     ok = actual == expected
@@ -45,13 +66,19 @@ ls.user_database = {}
 ls.register_user("demo", "Practice-Only-Pass-1")
 
 # Test 1: correct password -> Welcome; counter 0
+reset_hash_counter()
 r = ls.login("demo", "Practice-Only-Pass-1")
 check("T1 correct password", r, "Welcome, demo!",
       f"failed={ls.user_database['demo']['failed']}")
+check_hash_count(1, "correct password computed exactly one hash")
 
 # Test 2: wrong password twice -> same message both times, not locked
+reset_hash_counter()
 r1 = ls.login("demo", "wrong1")
+check_hash_count(1, "first wrong password computed exactly one hash")
+reset_hash_counter()
 r2 = ls.login("demo", "wrong2")
+check_hash_count(1, "second wrong password computed exactly one hash")
 check("T2a first wrong", r1, ls.GENERIC_FAILURE_MESSAGE,
       f"failed={ls.user_database['demo']['failed']}")
 check("T2b second wrong", r2, ls.GENERIC_FAILURE_MESSAGE,
@@ -59,29 +86,37 @@ check("T2b second wrong", r2, ls.GENERIC_FAILURE_MESSAGE,
 assert not ls.user_database["demo"]["locked_until"], "should not be locked yet"
 
 # Test 3: correct password -> Welcome; counter back to 0
+reset_hash_counter()
 r = ls.login("demo", "Practice-Only-Pass-1")
 check("T3 correct after 2 wrong", r, "Welcome, demo!",
       f"failed={ls.user_database['demo']['failed']}")
+check_hash_count(1, "correct password after wrong attempts computed exactly one hash")
 assert ls.user_database["demo"]["failed"] == 0
 
 # Test 4: wrong password 3 times -> third locks and says for how long
-for _ in range(3):
+for i in range(3):
+    reset_hash_counter()
     ls.login("demo", "wrong")
+    check_hash_count(1, f"wrong attempt {i+1} computed exactly one hash")
 check("T4 third wrong locks", ls.user_database["demo"]["failed"], ls.MAX_WRONG_ATTEMPTS,
       f"locked_until={ls.user_database['demo']['locked_until']}")
 assert ls.user_database["demo"]["locked_until"] == fake_time[0] + ls.LOCK_DURATION_SECONDS
 
 # Test 5: correct password during lock -> refused with time left
+reset_hash_counter()
 r = ls.login("demo", "Practice-Only-Pass-1")
 check("T5 correct during lock", r.startswith("Account locked"), True,
       f"message={r!r}")
+check_hash_count(1, "correct password during lock computed exactly one dummy hash")
 assert fake_time[0] < ls.user_database["demo"]["locked_until"]
 
 # Test 6: move clock 5 minutes forward -> correct password works
 fake_time[0] += ls.LOCK_DURATION_SECONDS + 1
+reset_hash_counter()
 r = ls.login("demo", "Practice-Only-Pass-1")
 check("T6 correct after lock ends", r, "Welcome, demo!",
       f"failed={ls.user_database['demo']['failed']}")
+check_hash_count(1, "correct password after lock computed exactly one hash")
 assert ls.user_database["demo"]["failed"] == 0
 
 # Test 7: unknown user -> exactly same message as wrong password
@@ -134,7 +169,9 @@ check("T11 real audit log preserved", real_log_preserved, True,
 
 # Finding 1: unknown username repeated attempts — never lock, always generic.
 for _ in range(4):
+    reset_hash_counter()
     r = ls.login("nobody", "wrong")
+    check_hash_count(1, "each unknown attempt computed exactly one hash")
 check("T12 unknown repeated attempts all generic", r, ls.GENERIC_FAILURE_MESSAGE,
       "nobody never in DB, so never locked")
 check("T12 unknown never locked",
@@ -142,9 +179,11 @@ check("T12 unknown never locked",
 
 # Finding 1: unknown username after simulated lock expiry — still generic.
 fake_time[0] += ls.LOCK_DURATION_SECONDS + 1
+reset_hash_counter()
 r = ls.login("nobody", "anything")
 check("T13 unknown after lock window still generic", r, ls.GENERIC_FAILURE_MESSAGE,
       "unknown users have no lock state")
+check_hash_count(1, "unknown-after-expiry computed exactly one hash")
 
 # Finding 1: side-by-side comparison during lockout.
 # Re-lock demo, then probe both known (locked) and unknown during the lock window.
@@ -154,8 +193,12 @@ for _ in range(3):
     ls.login("demo", "wrong")   # lock demo
 assert ls.user_database["demo"]["locked_until"] > fake_time[0]
 
+reset_hash_counter()
 r_known_locked = ls.login("demo", "Practice-Only-Pass-1")
+check_hash_count(1, "known locked login computed exactly one hash")
+reset_hash_counter()
 r_unknown_during_lock = ls.login("nobody", "anything")
+check_hash_count(1, "unknown during lock computed exactly one hash")
 check("T14 known locked returns lock message",
       r_known_locked.startswith("Account locked"), True,
       f"known={r_known_locked!r}")
@@ -168,8 +211,12 @@ check("T14 neither welcomed during lock",
 
 # Finding 1: side-by-side comparison after lockout expiry.
 fake_time[0] += ls.LOCK_DURATION_SECONDS + 1
+reset_hash_counter()
 r_known_after = ls.login("demo", "Practice-Only-Pass-1")
+check_hash_count(1, "known after expiry computed exactly one hash")
+reset_hash_counter()
 r_unknown_after = ls.login("nobody", "anything")
+check_hash_count(1, "unknown after expiry computed exactly one hash")
 check("T15 known after expiry welcomes", r_known_after, "Welcome, demo!",
       f"known={r_known_after!r}")
 check("T15 unknown after expiry still generic", r_unknown_after, ls.GENERIC_FAILURE_MESSAGE,
@@ -179,11 +226,15 @@ assert "nobody" not in ls.user_database
 
 # Finding 1: state safety — unknown users never accumulate in user_database.
 for _ in range(10):
+    reset_hash_counter()
     ls.login("nobody", "wrong")
+    check_hash_count(1, "each unknown attempt computed exactly one hash")
 check("T16 unknown never added to user_database",
       "nobody" not in ls.user_database, True)
+reset_hash_counter()
 check("T16 unknown repeated attempts still generic",
       ls.login("nobody", "wrong") == ls.GENERIC_FAILURE_MESSAGE, True)
+check_hash_count(1, "final unknown attempt computed exactly one hash")
 
 # Clean up the temporary log and restore the real log path.
 os.remove(tmp_log_path)
